@@ -832,6 +832,15 @@ const deleteVideo = async () => {
         transition: opacity 0.15s ease, visibility 0.15s ease;
         filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
         cursor: pointer;
+        // 少し外れた位置を押しても再生が始まらないよう、押せる範囲を見た目より広げ、カードの左上の角まで届かせる
+        &::before {
+            content: '';
+            position: absolute;
+            top: -16px;
+            left: -20px;
+            right: -24px;
+            bottom: -24px;
+        }
         &--disabled {
             color: rgba(var(--v-theme-text), 0.4);
             cursor: not-allowed;
@@ -1358,6 +1367,14 @@ const deleteVideo = async () => {
     // iOS Safari で長押ししたときに、リンクのプレビューを表示しない
     &--selectable {
         -webkit-touch-callout: none;
+        // 選択のチェックの押せる範囲を、サムネイルの外側まで広げられるようにする
+        .recorded-program__thumbnail {
+            overflow: visible;
+        }
+        .recorded-program__thumbnail-progress {
+            border-radius: 0 0 4px 4px;
+            overflow: hidden;
+        }
         // 録画中や解析に失敗した番組はカード全体が押せなくなっているため、選択の操作を受け取れるように戻す
         &.recorded-program--recording, &.recorded-program--failed {
             pointer-events: auto;

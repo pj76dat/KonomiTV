@@ -7,7 +7,16 @@
             'recorded-program--offline': forOffline,
             'recorded-program--offline-blocked': isOfflineInteractionBlocked,
             'recorded-program--offline-job-failed': isOfflineJobFailed,
-        }">
+            'recorded-program--selectable': selectable,
+            'recorded-program--selecting': selecting,
+            'recorded-program--selected': selected,
+        }"
+        @click.capture="onClickCapture"
+        @contextmenu="onContextMenu"
+        @touchstart.passive="onTouchStart"
+        @touchmove.passive="onTouchMove"
+        @touchend="onTouchEnd"
+        @touchcancel="onTouchCancel">
         <div class="recorded-program__container">
             <div class="recorded-program__thumbnail">
                 <img class="recorded-program__thumbnail-image" loading="lazy" decoding="async"
@@ -36,6 +45,13 @@
                     <div class="recorded-program__thumbnail-progress-bar"
                         :style="`width: ${(watchHistory.last_playback_position / program.recorded_video.duration) * 100}%`">
                     </div>
+                </div>
+                <div v-if="selectable" v-ripple="!isRecording" class="recorded-program__check"
+                    :class="{'recorded-program__check--disabled': isRecording}"
+                    role="checkbox" :aria-checked="selected" :aria-disabled="isRecording" aria-label="録画番組を選択"
+                    v-ftooltip="isRecording ? '録画中の番組は削除できません' : ''"
+                    @click.prevent.stop="toggleSelection">
+                    <Icon :icon="selected ? 'fluent:checkmark-circle-24-filled' : 'fluent:circle-24-regular'" width="24px" height="24px" />
                 </div>
             </div>
             <div class="recorded-program__content">
@@ -257,7 +273,7 @@
 </template>
 <script lang="ts" setup>
 
-import { ref, computed, watch } from 'vue';
+import { ref, computed, onBeforeUnmount, watch } from 'vue';
 
 import OfflineVideoDownloadDialog from '@/components/Videos/Dialogs/OfflineVideoDownloadDialog.vue';
 import RecordedFileInfoDialog from '@/components/Videos/Dialogs/RecordedFileInfoDialog.vue';
@@ -276,12 +292,18 @@ const props = withDefaults(defineProps<{
     forOffline?: boolean;
     offlineVideo?: IOfflineVideo | null;
     offlineDownloadJob?: IOfflineDownloadJob | null;
+    selectable?: boolean;
+    selecting?: boolean;
+    selected?: boolean;
 }>(), {
     forMylist: false,
     forWatchedHistory: false,
     forOffline: false,
     offlineVideo: null,
     offlineDownloadJob: null,
+    selectable: false,
+    selecting: false,
+    selected: false,
 });
 
 // Emits
@@ -289,7 +311,104 @@ const emit = defineEmits<{
     (e: 'deleted', id: number): void;
     (e: 'cancelOfflineJob', jobID: string): void;
     (e: 'dismissOfflineJob', jobID: string): void;
+    (e: 'toggle'): void;
 }>();
+
+// 録画中の番組は削除できないため、選択もできないようにする
+const isRecording = computed(() => props.program.recorded_video.status === 'Recording');
+const toggleSelection = () => {
+    if (isRecording.value === false) {
+        emit('toggle');
+    }
+};
+
+// 選択中は、カードのどこを押しても再生画面へ移動せずに選択を切り替える
+// router-link 自身のクリック処理より先に止める必要があるため、キャプチャフェーズで受け取る
+const onClickCapture = (event: MouseEvent) => {
+    if (props.selectable === false) {
+        return;
+    }
+    if (props.selecting) {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleSelection();
+        return;
+    }
+    // 録画中や解析に失敗した番組は再生できないため、ボタン以外を押しても何もしない
+    const isOnButton = event.target instanceof Element &&
+        event.target.closest('.recorded-program__check, .recorded-program__mylist, .recorded-program__menu') !== null;
+    if (props.program.recorded_video.status !== 'Recorded' && isOnButton === false) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+};
+
+// スマホやタブレットでは長押しで選択を始める (CaptureTile.vue と同じ)
+const LONG_PRESS_MS = 450;
+// 指のわずかな揺れで長押しが取り消されないよう、この距離までの移動は長押しの続きとみなす
+const LONG_PRESS_MOVE_TOLERANCE = 10;
+let longPressTimer: number | null = null;
+let isLongPressed = false;
+let isTouching = false;
+let touchStartX = 0;
+let touchStartY = 0;
+const cancelLongPress = () => {
+    if (longPressTimer !== null) {
+        window.clearTimeout(longPressTimer);
+        longPressTimer = null;
+    }
+};
+const onTouchStart = (event: TouchEvent) => {
+    if (props.selectable === false) {
+        return;
+    }
+    cancelLongPress();
+    isLongPressed = false;
+    isTouching = true;
+    // ピンチ操作や、︙ メニューなどのボタンの長押しでは選択を始めない
+    const isOnButton = event.target instanceof Element && event.target.closest('.recorded-program__mylist, .recorded-program__menu') !== null;
+    if (event.touches.length > 1 || (isOnButton && props.selecting === false)) {
+        return;
+    }
+    touchStartX = event.touches[0].clientX;
+    touchStartY = event.touches[0].clientY;
+    longPressTimer = window.setTimeout(() => {
+        longPressTimer = null;
+        isLongPressed = true;
+        toggleSelection();
+        if (isRecording.value === false && 'vibrate' in navigator) {
+            navigator.vibrate(30);
+        }
+    }, LONG_PRESS_MS);
+};
+const onTouchMove = (event: TouchEvent) => {
+    // スクロールしようとして指が動いたときだけ、長押しを取り消す
+    if (Math.hypot(event.touches[0].clientX - touchStartX, event.touches[0].clientY - touchStartY) > LONG_PRESS_MOVE_TOLERANCE) {
+        cancelLongPress();
+    }
+};
+const onTouchCancel = () => {
+    cancelLongPress();
+    // 指を離した後に遅れて届く contextmenu も無視できるよう、触れている印は少し後で下ろす
+    window.setTimeout(() => {
+        isTouching = false;
+    }, 600);
+};
+const onTouchEnd = (event: TouchEvent) => {
+    onTouchCancel();
+    // 長押しで選択したときは、続けて発生するクリックを取り消し、選択の操作だけで終える
+    if (isLongPressed) {
+        event.preventDefault();
+    }
+};
+onBeforeUnmount(cancelLongPress);
+
+// 指での長押しではリンクのメニューを表示せず、マウスの右クリックでは通常どおり表示する
+const onContextMenu = (event: MouseEvent) => {
+    if (props.selectable && (isTouching || (event instanceof PointerEvent && event.pointerType === 'touch'))) {
+        event.preventDefault();
+    }
+};
 
 // ファイル情報ダイアログの表示状態
 const show_video_info = ref(false);
@@ -695,6 +814,27 @@ const deleteVideo = async () => {
                 background: rgb(var(--v-theme-secondary-lighten-1));
                 transition: width 0.2s ease;
             }
+        }
+    }
+
+    // 選択のチェック (CaptureTile.vue と同じ見た目)
+    &__check {
+        position: absolute;
+        top: 4px;
+        left: 4px;
+        display: flex;
+        padding: 2px;
+        border-radius: 50%;
+        color: rgba(var(--v-theme-text), 0.92);
+        opacity: 0;
+        // 見えていない間は、スマホで左上を触ったときに知らずに選択しないよう、押せなくする
+        visibility: hidden;
+        transition: opacity 0.15s ease, visibility 0.15s ease;
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+        cursor: pointer;
+        &--disabled {
+            color: rgba(var(--v-theme-text), 0.4);
+            cursor: not-allowed;
         }
     }
 
@@ -1212,6 +1352,45 @@ const deleteVideo = async () => {
     &--offline-job-failed {
         &:hover {
             background: rgb(var(--v-theme-background-lighten-1));
+        }
+    }
+
+    // iOS Safari で長押ししたときに、リンクのプレビューを表示しない
+    &--selectable {
+        -webkit-touch-callout: none;
+        // 録画中や解析に失敗した番組はカード全体が押せなくなっているため、選択の操作を受け取れるように戻す
+        &.recorded-program--recording, &.recorded-program--failed {
+            pointer-events: auto;
+            &:not(.recorded-program--selecting) {
+                cursor: default;
+            }
+        }
+    }
+    @media (hover: hover) {
+        &--selectable:hover .recorded-program__check {
+            opacity: 1;
+            visibility: visible;
+        }
+    }
+
+    // 選択中は全カードにチェックを出し、押し間違えないようマイリストと ︙ のボタンを隠す
+    &--selecting {
+        .recorded-program__check {
+            opacity: 1;
+            visibility: visible;
+        }
+        .recorded-program__mylist, .recorded-program__menu {
+            visibility: hidden;
+        }
+    }
+    &--selected {
+        outline: 3px solid rgb(var(--v-theme-primary));
+        outline-offset: -3px;
+        .recorded-program__check {
+            color: rgb(var(--v-theme-primary));
+            background: rgb(var(--v-theme-text));
+            padding: 0;
+            margin: 2px;
         }
     }
 

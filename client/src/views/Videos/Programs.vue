@@ -13,6 +13,7 @@
                     ]" />
                     <RecordedProgramList
                         :title="Utils.isSmartphoneVertical() ? '録画番組' : '録画番組一覧'"
+                        :selection="selection"
                         :programs="programs"
                         :total="total_programs"
                         :page="current_page"
@@ -25,6 +26,7 @@
                 </div>
             </div>
         </main>
+        <RecordedProgramSelectionBar :selection="selection" @deleted="onDeleted" />
     </div>
 </template>
 <script lang="ts" setup>
@@ -37,6 +39,8 @@ import HeaderBar from '@/components/HeaderBar.vue';
 import Navigation from '@/components/Navigation.vue';
 import SPHeaderBar from '@/components/SPHeaderBar.vue';
 import RecordedProgramList from '@/components/Videos/RecordedProgramList.vue';
+import { useRecordedProgramSelection } from '@/components/Videos/RecordedProgramSelection';
+import RecordedProgramSelectionBar from '@/components/Videos/RecordedProgramSelectionBar.vue';
 import { IRecordedProgram, SortOrder } from '@/services/Videos';
 import Videos from '@/services/Videos';
 import useUserStore from '@/stores/UserStore';
@@ -50,6 +54,9 @@ const router = useRouter();
 const programs = ref<IRecordedProgram[]>([]);
 const total_programs = ref(0);
 const is_loading = ref(true);
+
+// 録画番組の複数選択の状態 (ページや並び順を変えても維持する)
+const selection = useRecordedProgramSelection();
 
 // 現在のページ番号
 const current_page = ref(1);
@@ -77,6 +84,16 @@ const updatePage = async (page: number) => {
             page: page.toString(),
         },
     });
+};
+
+// 録画番組をまとめて削除した後に、一覧を取得し直す
+const onDeleted = async () => {
+    await fetchPrograms();
+    // 今のページの録画番組がなくなったら、録画番組が残っている最後のページに移る
+    const last_page = Math.max(1, Math.ceil(total_programs.value / 30));
+    if (current_page.value > last_page) {
+        await updatePage(last_page);
+    }
 };
 
 // 並び順を更新

@@ -1,5 +1,8 @@
 <template>
-    <div class="recorded-program-list" :class="{'recorded-program-list--show-sort': !hideSort}">
+    <div class="recorded-program-list" :class="{
+        'recorded-program-list--show-sort': !hideSort,
+        'recorded-program-list--selecting': selection?.isSelecting.value,
+    }">
         <div class="recorded-program-list__header" v-if="!hideHeader">
             <h2 class="recorded-program-list__title">
                 <div v-if="showBackButton" v-ripple class="recorded-program-list__title-back" @click="$router.back()">
@@ -71,6 +74,10 @@
                     :forMylist="forMylist" :forWatchedHistory="forWatchedHistory" :forOffline="forOffline"
                     :offlineVideo="offlineVideos?.find(video => video.video_id === program.id) ?? null"
                     :offlineDownloadJob="getOfflineDownloadJob(program.id)"
+                    :selectable="selection !== undefined"
+                    :selecting="selection?.isSelecting.value ?? false"
+                    :selected="selection?.isSelected(program) ?? false"
+                    @toggle="selection?.toggle(program)"
                     @deleted="handleProgramDeleted"
                     @cancelOfflineJob="jobID => $emit('cancelOfflineJob', jobID)"
                     @dismissOfflineJob="jobID => $emit('dismissOfflineJob', jobID)" />
@@ -93,6 +100,7 @@
 import { ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
+import type { RecordedProgramSelection } from '@/components/Videos/RecordedProgramSelection';
 import type { IOfflineDownloadJob, IOfflineVideo } from '@/services/OfflineVideos';
 
 import RecordedProgram from '@/components/Videos/RecordedProgram.vue';
@@ -124,6 +132,8 @@ const props = withDefaults(defineProps<{
     forOffline?: boolean;
     offlineVideos?: IOfflineVideo[];
     offlineJobs?: IOfflineDownloadJob[];
+    // 渡した画面でだけ、録画番組を複数選択できるようにする
+    selection?: RecordedProgramSelection;
 }>(), {
     page: 1,
     sortOrder: 'desc',
@@ -143,6 +153,7 @@ const props = withDefaults(defineProps<{
     forOffline: false,
     offlineVideos: undefined,
     offlineJobs: undefined,
+    selection: undefined,
 });
 
 // Emits
@@ -210,6 +221,11 @@ const getOfflineDownloadJob = (videoID: number): IOfflineDownloadJob | null => {
     height: 100%;
     min-width: 0;  // 親ページ側が縮んだとき、録画番組リスト自身も横幅を押し広げないようにする
     max-width: 100%;
+
+    // 画面の下に固定した選択中の操作バーで、ページ番号のボタンが隠れないようにする
+    &--selecting {
+        padding-bottom: 80px;
+    }
 
     &--show-sort {
         .recorded-program-list__grid {

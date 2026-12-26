@@ -189,6 +189,21 @@ export interface IJikkyoComments {
 }
 
 
+/** 複数の録画番組をまとめて削除した結果を表すインターフェイス */
+export interface IRecordedProgramsDeleteResult {
+    // 削除できた録画番組の ID
+    deleted_ids: number[];
+    // 削除する前から存在しなかった録画番組の ID
+    already_gone_ids: number[];
+    // 削除できず、一覧に残っている (か、残っているか確認できなかった) 録画番組の ID
+    failed_ids: number[];
+    // 一覧からは消えたが、録画ファイルがサーバーに残っている可能性がある録画番組の ID
+    file_may_remain_ids: number[];
+    // 途中で中断したかどうか (中断した後の録画番組は、どのリストにも含まれない)
+    is_aborted: boolean;
+}
+
+
 class Videos {
 
     /**
@@ -408,6 +423,63 @@ class Videos {
         }
 
         return true;
+    }
+
+
+    /**
+     * 複数の録画番組を1件ずつ順番に削除する
+     * 同じ録画ファイルのサムネイルが残ることや、録画中のディスクに負荷が集中することを避けるため、並列には削除しない
+     * 失敗を1件ごとに通知すると通知が大量に並ぶため、結果をまとめて返し、通知は呼び出し元に任せる (ログインや権限のエラーを除く)
+     * @param video_ids 録画番組の ID のリスト
+     * @param on_progress 1件処理するごとに、処理した件数を受け取る関数
+     * @returns 削除の結果
+     */
+    static async deleteVideos(video_ids: number[], on_progress?: (done_count: number) => void): Promise<IRecordedProgramsDeleteResult> {
+
+        const result: IRecordedProgramsDeleteResult = {
+            deleted_ids: [],
+            already_gone_ids: [],
+            failed_ids: [],
+            file_may_remain_ids: [],
+            is_aborted: false,
+        };
+
+        for (const [index, video_id] of video_ids.entries()) {
+
+            // 録画ファイルが大きいと HDD や NAS での削除に時間がかかるため、タイムアウトを5分に延ばす
+            const response = await APIClient.delete(`/videos/${video_id}`, { timeout: 5 * 60 * 1000 });
+
+            if (response.type === 'success') {
+                result.deleted_ids.push(video_id);
+            } else if (response.data.detail === 'Specified video_id was not found') {
+                // 別のタブなどですでに削除されている
+                result.already_gone_ids.push(video_id);
+            } else if (response.status === 401 || response.status === 403) {
+                // ログインの期限切れや権限の不足では、残りもすべて失敗するため中断する
+                APIClient.showGenericError(response, '録画ファイルの削除に失敗しました。');
+                result.failed_ids.push(video_id);
+                result.is_aborted = true;
+                break;
+            } else {
+                // サーバーは録画ファイル本体より先に DB のレコードを削除するため、一覧から消えていてもファイルは残っていることがある
+                // もう一度削除できるかどうかを、録画番組がまだ存在するかで見分ける
+                const check_response = await APIClient.get(`/videos/${video_id}`);
+                if (check_response.type === 'error' && check_response.data.detail === 'Specified video_id was not found') {
+                    result.file_may_remain_ids.push(video_id);
+                } else {
+                    result.failed_ids.push(video_id);
+                }
+                // サーバーから応答がないときは、残りも失敗する可能性が高いため中断する
+                if (Number.isNaN(response.status)) {
+                    result.is_aborted = true;
+                    break;
+                }
+            }
+
+            on_progress?.(index + 1);
+        }
+
+        return result;
     }
 }
 
